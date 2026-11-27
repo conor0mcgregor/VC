@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 
-UMBRAL_MUESTRAS = 10
+UMBRAL_MUESTRAS = 20
 UMBRAL_CONFIANZA_MIN = 0.40  # Descarta frames demasiado borrosos o ambiguos
 
 @dataclass

@@ -1,96 +1,53 @@
 import os
-from pathlib import Path
 
 from analizador_class import Analizador
-
-
+from deteccion_cara import cara_principal
+from reproductor_audio import parar_audio
+from procesador_racistadas import audio_racista, parcer_racistada
 # Oculta warnings de OpenCV y TensorFlow
 os.environ["OPENCV_LOG_LEVEL"] = "ERROR"
 os.environ["TF_CPP_MIN_LOG_LEVEL"] = "2"
 
 import cv2
 import numpy as np
-from race_classifier import predict_race
+from race_classifier import get_model, predict_race
 
-BASE_DIR = Path(__file__).resolve().parent
-MODEL_PATH = str(BASE_DIR / "models" / "face_detection_yunet_2026may.onnx")
-
-# Crear el detector UNA SOLA VEZ
-detector = cv2.FaceDetectorYN.create(
-    MODEL_PATH,
-    "",
-    (320, 320),
-    score_threshold=0.7,
-    nms_threshold=0.3,
-    top_k=5000,
-)
+import cv2
+import numpy as np
 
 
-
-def detectar_cara(frame):
-    height, width = frame.shape[:2]
-    detector.setInputSize((width, height))
-    _, faces = detector.detect(frame)
-    return faces
-
-
-def recortar_cara(frame, face):
+def recortar_cara(frame, face, margin=0.25):
     x, y, w, h = face[:4].astype(int)
-    h_frame, w_frame = frame.shape[:2]
 
-    x1 = max(0, x)
-    y1 = max(0, y)
-    x2 = min(w_frame, x + w)
-    y2 = min(h_frame, y + h)
+    cx, cy = x + w / 2, y + h / 2
+    side = int(max(w, h) * (1 + 2 * margin))
 
-    if x2 <= x1 or y2 <= y1:
-        return None
+    x1 = int(cx - side / 2)
+    y1 = int(cy - side / 2)
+    x2, y2 = x1 + side, y1 + side
 
-    return frame[y1:y2, x1:x2]
+    top    = max(0, -y1)
+    left   = max(0, -x1)
+    bottom = max(0, y2 - frame.shape[0])
+    right  = max(0, x2 - frame.shape[1])
+
+    if top or left or bottom or right:
+        frame = cv2.copyMakeBorder(frame, top, bottom, left, right,
+                                   cv2.BORDER_REPLICATE)
+        x1 += left; x2 += left
+        y1 += top;  y2 += top
+
+    crop = frame[y1:y2, x1:x2]
+    return crop if crop.size else None
 
 
-def dibujar_cara_y_etiqueta(frame, face, label, conf):
-    """
-    Dibuja el cuadro delimitador de la cara y la etiqueta principal con su confianza.
-    """
+def dibujar_cara(frame, face):
     x, y, w, h = face[:4].astype(int)
-    det_conf = float(face[14])
 
     # Color verde / turquesa para el cuadro
     box_color = (0, 255, 128)
     cv2.rectangle(frame, (x, y), (x + w, y + h), box_color, 2)
 
-    # Texto con la predicción principal
-    texto = f"{label.replace('_', ' ')}: {conf * 100:.1f}%"
-    (tw, th), _ = cv2.getTextSize(texto, cv2.FONT_HERSHEY_SIMPLEX, 0.6, 2)
-
-    # Etiqueta superior con fondo sólido oscuro para facilitar la lectura
-    ty1 = max(0, y - th - 12)
-    ty2 = max(th + 12, y)
-    cv2.rectangle(frame, (x, ty1), (x + tw + 12, ty2), (20, 20, 20), -1)
-    cv2.putText(
-        frame,
-        texto,
-        (x + 6, ty2 - 6),
-        cv2.FONT_HERSHEY_SIMPLEX,
-        0.6,
-        (0, 255, 128),
-        2,
-        cv2.LINE_AA,
-    )
-
-    # Subtítulo con confianza de detección YuNet debajo de la cara
-    sub_texto = f"YuNet: {det_conf:.2f}"
-    cv2.putText(
-        frame,
-        sub_texto,
-        (x, y + h + 18),
-        cv2.FONT_HERSHEY_SIMPLEX,
-        0.45,
-        (180, 180, 180),
-        1,
-        cv2.LINE_AA,
-    )
 
 def dibujar_panel_probabilidades(frame, probs_dict, x_start=20, y_start=20):
     """
@@ -216,17 +173,31 @@ def dibujar_panel_probabilidades(frame, probs_dict, x_start=20, y_start=20):
 
         curr_y += row_h
 
-def tamano_recuadro(face):
-    _, _, w, h = face[:4].astype(int)
-    return w * h
 
-def cara_principal(frame):
-    faces = detectar_cara(frame)
-    if len(faces) <= 0:
-        return None
-    return max(faces, key=tamano_recuadro)
+def print_result(info_etnia):
+    print("\n" + "=" * 40)
+    print("         RESULTADO DEL ANÁLISIS")
+    print("=" * 40)
 
+    print(f"\nEtnia detectada : {info_etnia.etiqueta}")
+    print(f"Confianza       : {info_etnia.conf * 100:.2f}%")
 
+    print("\nProbabilidades:")
+
+    sorted_probs = sorted(
+        info_etnia.resto.items(),
+        key=lambda item: item[1],
+        reverse=True
+    )
+
+    for etnia, prob in sorted_probs:
+        porcentaje = prob * 100
+
+        barra = "█" * int(prob * 50)
+
+        print(f"  {etnia:<25} {barra:<100} {porcentaje:6.2f}%")
+
+    print("=" * 40 + "\n")
 
 
 def active_filtro():
@@ -236,13 +207,14 @@ def active_filtro():
         print("No se pudo abrir la webcam")
         return
 
+    get_model()
+
     print("RACISTANEITOR ACTIVADO.")
     print("PULSE \"q\" PARA SALIR || PULSE \"ENTER\" PARA ESCANEAR")
 
-    face_principal = None
     informacion_etnia = None
 
-    analisis = False
+    analizando = False
 
     analiser = Analizador()
     while True:
@@ -255,33 +227,39 @@ def active_filtro():
 
         key = cv2.waitKey(1) & 0xFF
 
-        if face_principal is not None:
-            dibujar_cara_y_etiqueta(frame, face_principal, "a", 0.5)
-
         # Enter
         if key == 13:
-            print("||||||||||||||||||||||||||||||||||||||||||||")
-            analisis = True
+            print("===================================================")
+            analizando = True
             analiser.reset()
             informacion_etnia = None
+            parar_audio()
 
-        if analisis:
+        face = cara_principal(frame)
+
+        if analizando:
             print("---ANALIZANDO CARA----")
-            face = cara_principal(frame)
             if face is None: continue
+            dibujar_cara(frame, face)
 
-            info_etnia = predict_race(recortar_cara(frame, face))
+            info_etnia = predict_race(recortar_cara(frame, face, 0))
             analiser.addMuestra(info_etnia)
             if analiser.suficientesMuestras:
                 print("---COMPARANDO RESULTADOS---")
                 informacion_etnia = analiser.parcer()
-                analisis = False
+                analizando = False
+                audio_racista(informacion_etnia.etiqueta)
+                print_result(informacion_etnia)
 
         if key == ord("r"):
             informacion_etnia = None
+            parar_audio()
         
         if informacion_etnia is not None:
-            dibujar_panel_probabilidades(frame, informacion_etnia.resto)
+            if face is not None:
+                frame = parcer_racistada(frame, informacion_etnia.etiqueta)
+                dibujar_panel_probabilidades(frame, informacion_etnia.resto)
+
         
         cv2.imshow("RACISTADOR DEFINITIVO", frame)
         if key == ord("q"):

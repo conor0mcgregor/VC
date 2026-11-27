@@ -5,6 +5,7 @@ import sys
 import cv2
 import numpy as np
 from tensorflow import keras
+from analizador_class import InformeEtnia
 
 BASE_DIR = Path(__file__).resolve().parent
 MODEL_PATH = BASE_DIR / "models" / "race_cnn.keras"
@@ -21,15 +22,7 @@ CLASSES = [
     "White",
 ]
 
-_model = None
-
-@dataclass
-class InformeEtnia:
-    etiqueta: str
-    conf: float
-    resto: dict
-    
-        
+_model = None        
 
 def get_model():
     """Carga el modelo una sola vez."""

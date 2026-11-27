@@ -1,0 +1,11 @@
+# Eat or Trash - dependencias
+# Python recomendado: 3.10, 3.11 o 3.12 (mediapipe 0.10.21)
+#
+# mediapipe 0.10.21 declara protobuf<5 y numpy<2. El codigo incluye
+# un shim para protobuf >= 5, pero se recomienda instalar estas
+# versiones en un entorno virtual limpio.
+
+mediapipe==0.10.21
+opencv-contrib-python>=4.8,<5
+numpy>=1.24,<2
+protobuf>=4.25.3,<5
